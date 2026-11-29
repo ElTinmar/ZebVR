@@ -190,7 +190,8 @@ def bar_intensity_profile(
         (height, width) = image.shape[:2]
         resized_width = int(RESIZED_HEIGHT * width/height)
         disp = cv2.resize(im2rgb(im2uint8(image)), (resized_width, RESIZED_HEIGHT))
-        profile = intensity_profile[:i+1] / (intensity_profile.max() or 1)
+        seen = intensity_profile[:i+1]
+        profile = (seen - seen.min()) / (np.ptp(seen) or 1)
         curve = np.column_stack((
             np.linspace(0, resized_width-1, len(coord))[:i+1],
             (RESIZED_HEIGHT-1) * (1 - profile)
@@ -203,7 +204,8 @@ def bar_intensity_profile(
     camera.stop_acquisition()
     destroyAllWindows()
 
-    vbar = np.argwhere(intensity_profile >= np.max(intensity_profile)/2)
+    threshold = (intensity_profile.min() + intensity_profile.max()) / 2
+    vbar = np.argwhere(intensity_profile >= threshold)
     x_start, x_stop = coord[vbar[0]], coord[vbar[-1]]
 
     return (x_start[0], x_stop[0])
