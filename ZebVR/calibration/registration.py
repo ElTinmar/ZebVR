@@ -16,6 +16,7 @@ from qt_widgets import imshow, waitKey, destroyAllWindows
 from pathlib import Path
 
 RESIZED_HEIGHT = 512 # make sure that display fits on various screens
+PROJECTOR_LATENCY_S = 0.1
 
 class Pattern(IntEnum):
     DOTS = 0
@@ -156,6 +157,12 @@ class Projector(app.Canvas, Process):
         if sys.flags.interactive != 1:
             app.run()
 
+def fresh_frame(camera: Camera) -> NDArray:
+    time.sleep(PROJECTOR_LATENCY_S)
+    camera.flush()
+    camera.get_frame() # in flight when flushed, may predate the pattern
+    return camera.get_frame()
+
 def bar_intensity_profile(
     camera: Camera,
     fps_bars: int,
@@ -174,7 +181,7 @@ def bar_intensity_profile(
 
     for i, x in enumerate(coord):
         bar_fun(x)
-        frame = camera.get_frame()
+        frame = fresh_frame(camera)
         image = enhance_fun(im2single(im2gray(frame['image'])))
         intensity_profile[i] = np.sum(image)
 
@@ -231,7 +238,7 @@ def dots_position(
         dot_fun(*pt)
 
         # get camera frame 
-        frame = camera.get_frame()
+        frame = fresh_frame(camera)
         image = enhance_fun(im2single(im2gray(frame['image'])))
         
         mask = (image >= dot_detection_threshold)
