@@ -180,9 +180,14 @@ def bar_intensity_profile(
 
         (height, width) = image.shape[:2]
         resized_width = int(RESIZED_HEIGHT * width/height)
-        disp = cv2.resize(image,(resized_width, RESIZED_HEIGHT))
-        disp *= 255
-        disp = disp.astype(np.uint8)
+        disp = cv2.resize(im2rgb(im2uint8(image)), (resized_width, RESIZED_HEIGHT))
+        profile = intensity_profile[:i+1] / (intensity_profile.max() or 1)
+        curve = np.column_stack((
+            np.linspace(0, resized_width-1, len(coord))[:i+1],
+            (RESIZED_HEIGHT-1) * (1 - profile)
+        ))
+        cv2.polylines(disp, [np.int32(curve)], False, (0,0,255), 2)
+        cv2.line(disp, (0, RESIZED_HEIGHT//2), (resized_width, RESIZED_HEIGHT//2), (0,0,255), 1)
         imshow('calibration', disp)
         waitKey(1)
     
