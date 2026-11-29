@@ -6,7 +6,7 @@ import time
 import numpy as np
 from numpy.typing import NDArray
 import json
-from image_tools import im2single, enhance, im2rgb, im2uint8, im2gray, bwareafilter_centroids
+from image_tools import im2single, enhance, im2rgb, im2uint8, im2gray, bwareafilter_props
 import cv2
 from geometry import homogeneous_coord_2d
 from enum import IntEnum
@@ -17,6 +17,7 @@ from pathlib import Path
 
 RESIZED_HEIGHT = 512 # make sure that display fits on various screens
 PROJECTOR_LATENCY_S = 0.1
+MIN_WHITE_FRACTION = 0.2
 
 class Pattern(IntEnum):
     DOTS = 0
@@ -171,12 +172,14 @@ def bar_intensity_profile(
     coord: NDArray,
     bar_fun: Callable,
     enhance_fun:Callable
-) -> Tuple[float, float]:
+) -> Tuple[float, float, NDArray, NDArray]:
     '''
-    Projects a bar across one dimension of the FOV and computes intensity profile
+    Projects a bar across one dimension of the FOV and computes intensity profile.
+    Also returns the darkest and brightest value seen at each pixel.
     '''
     
     intensity_profile = np.zeros_like(coord) 
+    dark, white = np.inf, -np.inf
    
     camera.set_framerate(fps_bars)
     camera.start_acquisition() 
@@ -186,6 +189,8 @@ def bar_intensity_profile(
         frame = fresh_frame(camera)
         image = enhance_fun(im2single(im2gray(frame['image'])))
         intensity_profile[i] = np.sum(image)
+        dark = np.minimum(dark, image)
+        white = np.maximum(white, image)
 
         (height, width) = image.shape[:2]
         resized_width = int(RESIZED_HEIGHT * width/height)
@@ -208,7 +213,7 @@ def bar_intensity_profile(
     vbar = np.argwhere(intensity_profile >= threshold)
     x_start, x_stop = coord[vbar[0]], coord[vbar[-1]]
 
-    return (x_start[0], x_stop[0])
+    return (x_start[0], x_stop[0], dark, white)
 
 def dots_position(
     camera: Camera,
@@ -220,9 +225,14 @@ def dots_position(
     dots_num_steps: int,
     dot_detection_threshold: float,
     dot_fun: Callable,
-    enhance_fun:Callable
+    enhance_fun:Callable,
+    dark: NDArray,
+    white: NDArray
 ) -> Tuple[NDArray,NDArray]:
     
+    span = white - dark
+    span = np.maximum(span, MIN_WHITE_FRACTION * span.max())
+
     # create grid of dots 
     X,Y = np.meshgrid(
         np.linspace(x_start, x_stop, dots_num_steps), 
@@ -231,7 +241,7 @@ def dots_position(
     pts_proj = np.vstack([X.ravel(), Y.ravel()]).T
     pts_cam = np.nan * np.ones_like(pts_proj)
     
-    # processing takes longer because of bwareafilter_centroids
+    # processing takes longer because of blob detection
     # need a lower frame rate
     camera.set_framerate(fps_dots)
     camera.start_acquisition()
@@ -244,22 +254,16 @@ def dots_position(
         # get camera frame 
         frame = fresh_frame(camera)
         image = enhance_fun(im2single(im2gray(frame['image'])))
+        image = np.clip((image - dark) / span, 0, 1)
         
         mask = (image >= dot_detection_threshold)
-        centroid = bwareafilter_centroids(
-            mask, 
-            min_size = 0,
-            max_size = 20_000, 
-            min_length = 0,
-            max_length = 0,
-            min_width = 0,
-            max_width = 0
-        )
+        blobs = bwareafilter_props(mask, min_size = 0, max_size = 20_000)
 
         image = im2rgb(im2uint8(image))
-        if centroid.size > 0:
-            pts_cam[idx,:] = centroid[0,:]
-            image = cv2.circle(image, np.int32(centroid[0,:]), 4, (0,0,255), -1)
+        if blobs:
+            y, x = max(blobs, key=lambda blob: blob.area).centroid
+            pts_cam[idx,:] = x, y
+            image = cv2.circle(image, (int(x), int(y)), 4, (0,0,255), -1)
 
         (height, width) = image.shape[:2]
         resized_width = int(RESIZED_HEIGHT * width/height)
@@ -330,7 +334,7 @@ def registration(
     proj.ready.wait()
     time.sleep(2)     
 
-    x_start, x_stop = bar_intensity_profile(
+    x_start, x_stop, dark_x, white_x = bar_intensity_profile(
         camera=camera,
         fps_bars=fps_bars,
         coord=np.linspace(0, proj_width, bar_num_steps),
@@ -338,7 +342,7 @@ def registration(
         enhance_fun=enhance_fun
     )
     
-    y_start, y_stop = bar_intensity_profile(
+    y_start, y_stop, dark_y, white_y = bar_intensity_profile(
         camera=camera,
         fps_bars=fps_bars,
         coord=np.linspace(0,proj_height, bar_num_steps),
@@ -366,7 +370,9 @@ def registration(
         dots_num_steps=dots_num_steps,
         dot_detection_threshold=dot_detection_threshold,
         dot_fun=proj.draw_point,
-        enhance_fun=enhance_fun
+        enhance_fun=enhance_fun,
+        dark=np.minimum(dark_x, dark_y),
+        white=np.maximum(white_x, white_y)
     )
 
     proj.terminate()
