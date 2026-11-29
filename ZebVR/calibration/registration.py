@@ -1,7 +1,7 @@
 from vispy import gloo, app
 from typing import Tuple, Callable
 import sys
-from multiprocessing import Process, Value
+from multiprocessing import Process, Value, Event
 import time
 import numpy as np
 from numpy.typing import NDArray
@@ -103,6 +103,7 @@ class Projector(app.Canvas, Process):
             self.x = Value('f', 0)
             self.y = Value('f', 0)
             self.pattern = Value('i', 0)
+            self.ready = Event()
 
     def initialize(self):
         # this needs to happen in the process where the window is displayed
@@ -138,6 +139,7 @@ class Projector(app.Canvas, Process):
     def on_draw(self, event):
         gloo.clear('black')
         self.program.draw('triangle_strip')
+        self.ready.set()
 
     def draw_point(self, x: int, y: int):
         self.x.value = x
@@ -323,6 +325,7 @@ def registration(
     )
 
     # make sure that everything is initialized
+    proj.ready.wait()
     time.sleep(2)     
 
     x_start, x_stop = bar_intensity_profile(
